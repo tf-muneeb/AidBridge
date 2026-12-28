@@ -1,0 +1,75 @@
+rules_version = '2';
+
+// AidBridge cloud rules.
+//
+// The app has no sign-in yet, so these rules cannot tell who is writing.
+// They limit the database to the one collection the app uses and to the exact
+// documents the app sends: an SOS, or the "resolved" mark on it.
+// Everything else, including deleting, is denied.
+//
+// Still open until anonymous auth ships: anyone with the project config can read
+// the SOS feed (names, phones, locations) and send a well-formed fake SOS.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isText(value, max) {
+      return value is string && value.size() <= max;
+    }
+
+    function optionalText(data, field, max) {
+      return !(field in data) || data[field] == null || isText(data[field], max);
+    }
+
+    function optionalNumber(data, field, low, high) {
+      return !(field in data) || data[field] == null
+        || (data[field] is number && data[field] >= low && data[field] <= high);
+    }
+
+    // The document as it will be stored, after an SOS and its cancel are merged.
+    // Phones relay in any order, so a cancel can arrive before its SOS.
+    function isValidSos(id, data) {
+      return id.size() <= 100
+        && data.keys().hasOnly([
+          'id', 'senderId', 'senderName', 'phone', 'category', 'text',
+          'lat', 'lng', 'createdAt', 'hops', 'ttl', 'status',
+          'uploader', 'uploadedAt', 'resolvedBy', 'resolvedAt'
+        ])
+        && data.get('id', id) == id
+        && data.status in ['active', 'resolved']
+        && optionalText(data, 'senderId', 64)
+        && optionalText(data, 'senderName', 60)
+        && optionalText(data, 'phone', 32)
+        && optionalText(data, 'text', 2000)
+        && optionalText(data, 'uploader', 60)
+        && optionalText(data, 'resolvedBy', 60)
+        && data.get('category', null) in [null, 'medical', 'waterFood', 'rescue', 'custom']
+        && optionalNumber(data, 'lat', -90, 90)
+        && optionalNumber(data, 'lng', -180, 180)
+        && optionalNumber(data, 'createdAt', 0, 100000000000)
+        && optionalNumber(data, 'resolvedAt', 0, 100000000000)
+        && optionalNumber(data, 'hops', 0, 64)
+        && optionalNumber(data, 'ttl', 0, 64)
+        && (!('uploadedAt' in data) || data.uploadedAt is timestamp);
+    }
+
+    // What the sender wrote never changes once it is stored.
+    function keepsOrigin(before, after) {
+      return !('senderId' in before) || !after.diff(before).affectedKeys().hasAny([
+        'id', 'senderId', 'senderName', 'phone', 'category', 'text',
+        'lat', 'lng', 'createdAt'
+      ]);
+    }
+
+    match /sos/{id} {
+      allow read: if true;
+      allow create: if isValidSos(id, request.resource.data);
+      allow update: if isValidSos(id, request.resource.data)
+        && keepsOrigin(resource.data, request.resource.data);
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
