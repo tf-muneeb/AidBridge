@@ -245,15 +245,15 @@ We would rather tell you these than have you find them.
 | **Android only** | By design for this build | iOS forbids the background BLE advertising this depends on. An iOS build would be foreground-only and cannot be an equal mesh peer. Honest scope beats a broken cross-platform claim. |
 | **Range is ~100 m line-of-sight** | Physics | BLE / Wi-Fi Direct. Density is the answer, not power: a mesh needs a crowd, which is exactly what a disaster zone has. |
 | **No packet signing yet** | Roadmap | A malicious actor on the mesh could forge an SOS or a cancel. Fix is Ed25519 origin signatures — designed, not shipped. |
-| **Firestore is in open test mode** | Deliberate, pre-demo | Strict rules without Firebase Auth would deny the app's own reads and kill the dashboard mid-pitch. Rules + anonymous auth ship immediately after. |
+| **Firestore has no sign-in yet** | Partly closed | `firestore.rules` limits the cloud to well-formed SOS and cancel documents, blocks edits to what the sender wrote, and blocks deletes. Without Firebase Auth, anyone with the project config can still read the feed or send a fake SOS. Anonymous auth is next. Deploy with `firebase deploy --only firestore:rules`. |
 | **Release APK is debug-signed** | Demo build | Fine for sideloading; a real keystore is a store-submission task, not a protocol one. |
 | **No chat UI** | Scope | The chat packet type and its privacy partition are implemented and tested at the protocol level; the screen is not built. |
 | **GPS may be null indoors** | Intentional | The SOS is *never* blocked waiting for a fix. It sends with `lat = null` rather than not sending. A late letter is worse than a letter without coordinates. |
 
 ### Roadmap
 
-Ed25519 packet signing · replay-window hardening · anonymous auth + tightened
-Firestore rules · FCM push to relief crews · Wi-Fi Aware for longer range · an
+Ed25519 packet signing · replay-window hardening · anonymous auth for
+Firestore · FCM push to relief crews · Wi-Fi Aware for longer range · an
 iOS foreground companion · triage-priority queueing so medical letters overtake
 others under congestion.
 
