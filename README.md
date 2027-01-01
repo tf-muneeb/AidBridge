@@ -9,6 +9,12 @@ blackout zone — no cell tower, no Wi-Fi, no internet, no infrastructure of any
 The moment *any* phone in the chain touches the internet, every SOS it is carrying
 teleports to a live command dashboard.
 
+<p align="center">
+  <img src="docs/screenshots/sos.webp" alt="Home screen with a large hold-to-send SOS button" width="240">
+  <img src="docs/screenshots/sos-active.webp" alt="An SOS being broadcast" width="240">
+  <img src="docs/screenshots/incoming-alert.webp" alt="Full-screen alert for an incoming SOS" width="240">
+</p>
+
 ---
 
 ## 1. The problem
