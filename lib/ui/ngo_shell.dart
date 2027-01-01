@@ -11,6 +11,7 @@ import '../app/mesh.dart';
 import '../protocol/packet.dart';
 import '../protocol/protocol_engine.dart';
 import '../services/bridge_service.dart';
+import '../services/responder_auth.dart';
 import 'design_tokens.dart';
 import 'strings.dart';
 
@@ -43,9 +44,11 @@ IncidentRow _fromDoc(DocumentSnapshot d) {
       hops: num.tryParse('${m['hops']}')?.toInt() ?? 0, status: st, fromCloud: true);
 }
 
-/// Live global feed straight from Firestore (empty when bridge/Firebase offline).
+/// Live global feed straight from Firestore (empty when bridge/Firebase offline or signed out).
+/// Errors when the signed-in account is not on the responders list.
 final cloudIncidentsProvider = StreamProvider<List<IncidentRow>>((ref) {
   if (!ref.watch(bridgeProvider).ready) return Stream.value(const <IncidentRow>[]);
+  if (ref.watch(responderProvider).valueOrNull == null) return Stream.value(const <IncidentRow>[]);
   return FirebaseFirestore.instance.collection('sos')
       .orderBy('createdAt', descending: true).snapshots()
       .map((qs) => qs.docs.map(_fromDoc).toList());
@@ -72,7 +75,7 @@ class _NgoShellState extends ConsumerState<NgoShell> with SingleTickerProviderSt
   Widget build(BuildContext context) {
     final m = ref.watch(meshProvider);
     final ctrl = ref.read(meshProvider.notifier);
-    final cloud = ref.watch(cloudIncidentsProvider).value ?? const <IncidentRow>[];
+    final cloud = ref.watch(cloudIncidentsProvider).valueOrNull ?? const <IncidentRow>[];
 
     // MERGE by id: local notebook (offline truth) + cloud (global truth). Prefer cloud fields,
     // but engine's cancel law wins on status; 48h -> expired everywhere.
@@ -109,10 +112,13 @@ class _NgoShellState extends ConsumerState<NgoShell> with SingleTickerProviderSt
           Tab(text: 'BRIDGE', icon: Icon(Icons.settings_input_antenna)),
         ]),
       ),
-      body: TabBarView(controller: _tabs, children: [
-        _IncidentsTab(incidents: incidents),
-        _MapTab(incidents: incidents),
-        _BridgeTab(mesh: m, bridge: ref.watch(bridgeProvider)),
+      body: Column(children: [
+        const CloudAccessBar(),
+        Expanded(child: TabBarView(controller: _tabs, children: [
+          _IncidentsTab(incidents: incidents),
+          _MapTab(incidents: incidents),
+          _BridgeTab(mesh: m, bridge: ref.watch(bridgeProvider)),
+        ])),
       ]),
     );
   }
@@ -121,6 +127,71 @@ class _NgoShellState extends ConsumerState<NgoShell> with SingleTickerProviderSt
       ctrl.engine.statusOf(p, now);
   bool _expired(int epochSec, DateTime now) => epochSec > 0 &&
       now.difference(DateTime.fromMillisecondsSinceEpoch(epochSec * 1000, isUtc: true)) > kPacketLifetime;
+}
+
+// ---------- CLOUD ACCESS: only listed relief accounts can read the cloud feed ----------
+class CloudAccessBar extends ConsumerWidget {
+  const CloudAccessBar({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final email = ref.watch(responderProvider).valueOrNull;
+    final feed = ref.watch(cloudIncidentsProvider);
+    final (text, actions) = email == null
+        ? ('Showing nearby phones only. Sign in to see cloud reports.',
+            [TextButton(onPressed: () => showDialog<void>(context: context, builder: (_) => const _SignInDialog()),
+                child: const Text('SIGN IN'))])
+        : (feed.hasError ? '$email cannot open cloud reports. Ask your admin to add it to the relief list.'
+                : 'Signed in as $email',
+            [if (feed.hasError) TextButton(onPressed: () => ref.invalidate(cloudIncidentsProvider), child: const Text('RETRY')),
+              const TextButton(onPressed: signOutResponder, child: Text('SIGN OUT'))]);
+    return Container(color: AC.surface, padding: const EdgeInsets.only(left: 14),
+        child: Row(children: [
+          Expanded(child: Text(text, style: const TextStyle(color: AC.dim, fontSize: 12))),
+          ...actions,
+        ]));
+  }
+}
+
+class _SignInDialog extends StatefulWidget {
+  const _SignInDialog();
+  @override
+  State<_SignInDialog> createState() => _SignInDialogState();
+}
+
+class _SignInDialogState extends State<_SignInDialog> {
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() { _email.dispose(); _password.dispose(); super.dispose(); }
+
+  Future<void> _submit() async {
+    if (_busy || _email.text.trim().isEmpty || _password.text.isEmpty) return;
+    setState(() { _busy = true; _error = null; });
+    final error = await signInResponder(_email.text, _password.text);
+    if (!mounted) return;
+    if (error == null) { Navigator.pop(context); return; }
+    setState(() { _busy = false; _error = error; });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    backgroundColor: AC.surface,
+    title: const Text('Relief team sign-in'),
+    content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      TextField(controller: _email, keyboardType: TextInputType.emailAddress, autocorrect: false,
+          decoration: const InputDecoration(labelText: 'Email')),
+      const SizedBox(height: 10),
+      TextField(controller: _password, obscureText: true, onSubmitted: (_) => _submit(),
+          decoration: InputDecoration(labelText: 'Password', errorText: _error, errorMaxLines: 3)),
+    ])),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('CANCEL')),
+      TextButton(onPressed: _busy ? null : _submit, child: Text(_busy ? '…' : 'SIGN IN')),
+    ],
+  );
 }
 
 // ---------- TAB 1: INCIDENTS ----------

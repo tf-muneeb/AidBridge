@@ -2,13 +2,16 @@ rules_version = '2';
 
 // AidBridge cloud rules.
 //
-// The app has no sign-in yet, so these rules cannot tell who is writing.
-// They limit the database to the one collection the app uses and to the exact
-// documents the app sends: an SOS, or the "resolved" mark on it.
-// Everything else, including deleting, is denied.
+// Reading SOS entries (names, phones, locations) needs a signed-in relief account
+// that is on the responders list. Being signed in is not enough, because anyone
+// with the project config could create an account. Add a responder in the Firebase
+// console: a document in "responders" whose id is the account's User UID.
 //
-// Still open until anonymous auth ships: anyone with the project config can read
-// the SOS feed (names, phones, locations) and send a well-formed fake SOS.
+// Sending stays open without sign-in, because any phone in the mesh may be the
+// one that reaches the internet. Writes are limited to the exact documents the
+// app sends: an SOS, or the "resolved" mark on it. Deleting is denied.
+//
+// Still open: anyone with the project config can send a well-formed fake SOS.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -60,8 +63,13 @@ service cloud.firestore {
       ]);
     }
 
+    function isResponder() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/responders/$(request.auth.uid));
+    }
+
     match /sos/{id} {
-      allow read: if true;
+      allow read: if isResponder();
       allow create: if isValidSos(id, request.resource.data);
       allow update: if isValidSos(id, request.resource.data)
         && keepsOrigin(resource.data, request.resource.data);

@@ -8,7 +8,7 @@ import {
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  collection, deleteDoc, doc, getDocs, orderBy, query, serverTimestamp, setDoc,
+  collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc,
 } from 'firebase/firestore';
 
 let env;
@@ -80,9 +80,39 @@ test('accepts a cancel that arrives before its SOS', async () => {
   await assertSucceeds(put('a', sos('a')));
 });
 
-test('lets the relief dashboard read the feed', async () => {
+// The same query lib/ui/ngo_shell.dart listens to.
+const feed = (from) => getDocs(query(collection(from, 'sos'), orderBy('createdAt', 'desc')));
+
+const addResponder = (uid) => env.withSecurityRulesDisabled((admin) =>
+  setDoc(doc(admin.firestore(), 'responders', uid), { name: 'Relief team' }));
+
+test('lets a listed responder read the feed', async () => {
   await put('a', sos('a'));
-  await assertSucceeds(getDocs(query(collection(db, 'sos'), orderBy('createdAt', 'desc'))));
+  await addResponder('relief');
+  const relief = env.authenticatedContext('relief').firestore();
+  await assertSucceeds(feed(relief));
+  await assertSucceeds(getDoc(doc(relief, 'sos', 'a')));
+});
+
+test('hides SOS entries from outsiders, signed in or not', async () => {
+  await put('a', sos('a'));
+  await addResponder('relief');
+  const stranger = env.authenticatedContext('stranger').firestore();
+  for (const from of [db, stranger]) {
+    await assertFails(feed(from));
+    await assertFails(getDoc(doc(from, 'sos', 'a')));
+  }
+});
+
+test('nobody can read the responders list or add themselves to it', async () => {
+  await addResponder('relief');
+  for (const uid of ['stranger', 'relief']) {
+    const from = env.authenticatedContext(uid).firestore();
+    await assertFails(setDoc(doc(from, 'responders', uid), { name: 'me' }));
+    await assertFails(getDoc(doc(from, 'responders', uid)));
+    await assertFails(getDocs(collection(from, 'responders')));
+  }
+  await assertFails(setDoc(doc(db, 'responders', 'x'), { name: 'me' }));
 });
 
 test('refuses to change what the sender wrote', async () => {
