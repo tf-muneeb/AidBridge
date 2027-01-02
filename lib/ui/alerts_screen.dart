@@ -17,7 +17,7 @@ class AlertsScreen extends ConsumerWidget {
     final m = ref.watch(meshProvider); // any mesh change re-reads the notebook (pragmatic v1)
     final ctrl = ref.read(meshProvider.notifier);
     if (!m.transportUp) return Center(child: Text(s.offline, style: const TextStyle(color: AC.dim)));
-    final sosList = ctrl.engine.notebook.where((p) => p.type == PacketType.sos).toList()
+    final sosList = ctrl.notebook.where((p) => p.type == PacketType.sos).toList()
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     if (sosList.isEmpty) return Center(child: Text(s.noAlerts, style: const TextStyle(color: AC.dim)));
 
