@@ -90,6 +90,8 @@ class MeshController extends StateNotifier<MeshState> {
   MeshController(this.ref) : super(const MeshState());
 
   ProtocolEngine get engine => _engine!;
+  /// What the screens show. Empty until the saved notebook is open: a screen can be built before start() ran.
+  List<AidPacket> get notebook => _engine?.notebook ?? const [];
   NearbyTransport get transport => ref.read(transportProvider);
 
   void _log(String m) => state = state.copyWith(
@@ -103,15 +105,26 @@ class MeshController extends StateNotifier<MeshState> {
     } catch (_) {/* persistence is best-effort, never crash the mesh for it */}
   }
 
+  /// The engine and its saved notebook, opened once. Needs no radio and no permission,
+  /// so an SOS that is fired before start() is done waits for this and is never lost.
+  Future<void>? _opening;
+  Future<void> _openNotebook() => _opening ??= _readNotebook();
+  Future<void> _readNotebook() async {
+    if (ref.read(identityProvider) == null) await ref.read(identityProvider.notifier).load();
+    final id = ref.read(identityProvider)!;
+    final engine = ProtocolEngine(selfId: id.selfId, selfName: id.name, selfPhone: id.phone);
+    try {
+      final f = File('${(await getApplicationDocumentsDirectory()).path}/aidbridge_notebook.json');
+      if (await f.exists()) engine.restore(await f.readAsString());
+    } catch (_) {}
+    _engine = engine;
+  }
+
   /// START — FULL transport lifecycle + notebook restore. (Role-change callers MUST stop() first.)
   Future<void> start() async {
     await ref.read(identityProvider.notifier).load();
     final id = ref.read(identityProvider)!;
-    _engine ??= ProtocolEngine(selfId: id.selfId, selfName: id.name, selfPhone: id.phone);
-    try {
-      final f = File('${(await getApplicationDocumentsDirectory()).path}/aidbridge_notebook.json');
-      if (await f.exists()) _engine!.restore(await f.readAsString());
-    } catch (_) {}
+    await _openNotebook();
     _refreshCounts();
     // GHOST FIX: after a process kill the notebook remembers the SOS — so the banner must too
     for (final p in _engine!.notebook.reversed) {
@@ -129,6 +142,11 @@ class MeshController extends StateNotifier<MeshState> {
     state = state.copyWith(transportUp: true);
     await ref.read(bridgeProvider).init();
     _log(ref.read(bridgeProvider).status);
+    if (ref.read(bridgeProvider).ready) {
+      final waiting = [..._waitingForBridge];
+      _waitingForBridge.clear();
+      for (final p in waiting) { await _uplinkOwn(p, id.name); }
+    }
   }
 
   Future<void> stop() async {
@@ -208,9 +226,17 @@ class MeshController extends StateNotifier<MeshState> {
     }
   }
 
+  /// Own SOS and cancel packets from before the bridge was ready. They go up in order as soon as it is.
+  final List<AidPacket> _waitingForBridge = [];
+  Future<void> _uplinkOwn(AidPacket p, String me) async {
+    if (!ref.read(bridgeProvider).ready) _waitingForBridge.add(p);
+    _log(await ref.read(bridgeProvider).onPacket(p, me));
+  }
+
   // ---------- OUTBOUND API (debug cockpit now, real UI in Batch-4) ----------
   Future<void> fireSos({required SosCategory category, String text = ''}) async {
     double? lat, lng;
+    await _openNotebook(); // the SOS button works from the first second, also before start() is done
     // GHOST LAW: one active own-SOS per device. If one exists (even restored
     // after a process kill), re-arm the visible state and refuse a second one —
     // a cancel targets ONE id; a stray second SOS would ghost forever.
@@ -232,7 +258,7 @@ class MeshController extends StateNotifier<MeshState> {
     _log(r.note); state = state.copyWith(ownActiveSosId: r.packet?.id);
     _refreshCounts(); _persist(); _flushAll();
     final me = ref.read(identityProvider)?.name ?? 'unknown';
-    unawaited(ref.read(bridgeProvider).onPacket(r.packet!, me).then(_log));
+    unawaited(_uplinkOwn(r.packet!, me));
   }
 
   Future<void> imSafe() async {
@@ -252,7 +278,7 @@ class MeshController extends StateNotifier<MeshState> {
         log: state.log, alertPacket: state.alertPacket); // ownActiveSosId purged
     _refreshCounts(); _persist(); _flushAll();
     final me = ref.read(identityProvider)?.name ?? 'unknown';
-    unawaited(ref.read(bridgeProvider).onPacket(r.packet!, me).then(_log));
+    unawaited(_uplinkOwn(r.packet!, me));
   }
 
   Future<void> _heartbeat() async {

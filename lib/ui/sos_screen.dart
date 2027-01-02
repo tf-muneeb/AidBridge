@@ -137,7 +137,7 @@ class _SosScreenState extends ConsumerState<SosScreen> {
 
   AidPacket? _ownActiveSos(MeshController ctrl) {
     final selfId = ref.read(identityProvider)?.selfId;
-    for (final p in ctrl.engine.notebook.reversed) {
+    for (final p in ctrl.notebook.reversed) {
       if (p.type == PacketType.sos && p.senderId == selfId) {
         return ctrl.engine.isResolved(p.id) ? null : p;
       }

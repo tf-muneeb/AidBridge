@@ -78,7 +78,7 @@ class _NgoShellState extends ConsumerState<NgoShell> with SingleTickerProviderSt
     // but engine's cancel law wins on status; 48h -> expired everywhere.
     final now = DateTime.now().toUtc();
     final merged = <String, IncidentRow>{};
-    for (final p in ctrl.engine.notebook.where((p) => p.type == PacketType.sos)) {
+    for (final p in ctrl.notebook.where((p) => p.type == PacketType.sos)) {
       merged[p.id] = _fromPacket(p, _status(ctrl, p, now));
     }
     for (final r in cloud) {
